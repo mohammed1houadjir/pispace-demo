@@ -3,11 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.minepi.com https://cdn.tailwindcss.com; connect-src 'self' https://socialchain.app https://api.minepi.com https://backend.appstudio-u7cm9zhmha0ruwv8.piappengine.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://*.pinet.com https://*.minepi.com;">
-
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.minepi.com https://cdn.tailwindcss.com; connect-src 'self' https://socialchain.app https://api.minepi.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://*.pinet.com https://*.minepi.com;">
     <title>pispace - Decentralized Cloud</title>
-    
     <script src="https://sdk.minepi.com/pi-sdk.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
@@ -98,7 +95,6 @@
 
             logDebug("Pi SDK found. Initializing...");
             try {
-                // إزالة sandbox: true لأن Pi Browser يكتشف الشبكة تلقائياً
                 await Pi.init({ version: "2.0" });
                 logDebug("Pi.init successful. Starting Auth...");
                 
@@ -124,25 +120,24 @@
                 logDebug("Auth successful. Exchanging token...");
                 const accessToken = auth.accessToken;
                 
-                // محاولة الاتصال بالخادم
                 try {
-                    const response = await fetch("https://backend.appstudio-u7cm9zhmha0ruwv8.piappengine.com/pi/auth/v1/login", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ accessToken: accessToken })
+                    // التعديل الجوهري: التوجه مباشرة إلى واجهة Pi الرسمية
+                    const response = await fetch("https://api.minepi.com/v2/me", {
+                        method: "GET",
+                        headers: { "Authorization": `Bearer ${accessToken}` }
                     });
                     
                     if (response.ok) {
                         const data = await response.json();
-                        window.piSessionToken = data.sessionToken;
+                        window.piUser = data; // تخزين بيانات المستخدم الموثوقة
                         
                         const statusEl = document.getElementById('auth-status');
-                        statusEl.innerText = "Hi, " + data.user.username;
+                        statusEl.innerText = "Hi, " + data.username;
                         statusEl.classList.replace('bg-purple-900', 'bg-green-800');
                         document.getElementById('login-btn').classList.add('hidden');
                         debugBar.classList.add('hidden'); 
                     } else {
-                        logDebug("Backend rejected token. Status: " + response.status);
+                        logDebug("Pi API rejected token. Status: " + response.status);
                         showLoginBtn("Auth Failed");
                     }
                 } catch (fetchError) {
@@ -169,7 +164,7 @@
         }
 
         async function deployServer(tier) {
-            if (!window.piSessionToken) {
+            if (!window.piUser) {
                 alert("Please login with Pi first to deploy.");
                 return;
             }
