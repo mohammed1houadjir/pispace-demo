@@ -25,7 +25,11 @@
 
     <header class="flex justify-between items-center mb-6">
         <h1 class="text-2xl font-bold text-purple-400">pispace</h1>
-        <span id="user-display" class="text-xs bg-purple-900 text-purple-200 px-2 py-1 rounded">Authenticating...</span>
+        <!-- Auth Status Area -->
+        <div id="auth-area" class="flex items-center space-x-2">
+            <span id="auth-status" class="text-xs bg-purple-900 text-purple-200 px-2 py-1 rounded">Authenticating...</span>
+            <button id="login-btn" onclick="authenticateUser()" class="hidden text-xs bg-purple-600 hover:bg-purple-500 text-white px-3 py-1 rounded font-bold transition">Login with Pi</button>
+        </div>
     </header>
 
     <nav class="flex space-x-2 mb-6 text-sm">
@@ -74,18 +78,21 @@
     </section>
 
     <script>
-        // 1. Initialize Pi SDK
         async function initPi() {
             try {
                 await Pi.init({ version: "2.0" });
                 authenticateUser();
             } catch (e) {
                 console.error("Pi.init error", e);
+                showLoginBtn();
             }
         }
 
-        // 2. Authenticate User & Exchange Token with App Studio
         async function authenticateUser() {
+            document.getElementById('auth-status').innerText = "Authenticating...";
+            document.getElementById('login-btn').classList.add('hidden');
+            document.getElementById('auth-status').classList.remove('hidden');
+
             try {
                 const auth = await Pi.authenticate(["username", "payments"], onIncompletePaymentFound);
                 const accessToken = auth.accessToken;
@@ -99,23 +106,29 @@
                 if (response.ok) {
                     const data = await response.json();
                     window.piSessionToken = data.sessionToken;
-                    document.getElementById('user-display').innerText = "Hi, " + data.user.username;
-                    document.getElementById('user-display').classList.replace('bg-purple-900', 'bg-green-800');
+                    
+                    const statusEl = document.getElementById('auth-status');
+                    statusEl.innerText = "Hi, " + data.user.username;
+                    statusEl.classList.remove('bg-purple-900');
+                    statusEl.classList.add('bg-green-800');
                 } else {
-                    document.getElementById('user-display').innerText = "Auth Failed";
+                    showLoginBtn();
                 }
             } catch (error) {
                 console.error("Auth error:", error);
-                document.getElementById('user-display').innerText = "Auth Error";
+                showLoginBtn();
             }
         }
 
-        function onIncompletePaymentFound(payment) {
-            console.log("Incomplete payment found:", payment);
-            // Here you would typically call your backend to resolve the incomplete payment
+        function showLoginBtn() {
+            document.getElementById('auth-status').innerText = "Auth Failed";
+            document.getElementById('auth-status').classList.remove('bg-purple-900');
+            document.getElementById('auth-status').classList.add('bg-red-800');
+            document.getElementById('login-btn').classList.remove('hidden');
         }
 
-        // UI Logic
+        function onIncompletePaymentFound(payment) { console.log(payment); }
+
         function switchTab(tabId) {
             document.querySelectorAll('section').forEach(s => s.classList.add('hidden'));
             document.getElementById(tabId).classList.remove('hidden');
@@ -146,8 +159,12 @@
             }, 3000);
         }
 
-        // 3. Real Pi Payment Flow (U2A)
         async function deployServer(tier) {
+            if (!window.piSessionToken) {
+                alert("Please login with Pi first to deploy.");
+                return;
+            }
+
             const prices = { 'Nano': 10, 'Pro': 35 };
             const amount = prices[tier];
             
@@ -179,7 +196,6 @@
                             });
                             if (!res.ok) throw new Error("Completion failed");
                             
-                            // Payment Successful! Update UI
                             const dash = document.getElementById('deployedInstances');
                             if(dash.innerHTML.includes('No instances')) dash.innerHTML = '';
                             
@@ -211,17 +227,10 @@
                             alert("Payment completion error.");
                         }
                     },
-                    onCancel: (paymentId) => {
-                        alert("Payment cancelled by user.");
-                    },
-                    onError: (error, payment) => {
-                        console.error(error);
-                        alert("An error occurred during payment.");
-                    }
+                    onCancel: (paymentId) => { alert("Payment cancelled by user."); },
+                    onError: (error, payment) => { console.error(error); alert("An error occurred during payment."); }
                 });
-            } catch (error) {
-                console.error("Payment creation error:", error);
-            }
+            } catch (error) { console.error("Payment creation error:", error); }
         }
 
         function startTelemetry(instanceDiv) {
@@ -240,8 +249,7 @@
             }, 2000);
         }
 
-        // Start the app
         window.onload = initPi;
     </script>
 </body>
-</html>
+                </html>
