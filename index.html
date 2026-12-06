@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>pispace - Decentralized Cloud</title>
+    <script src="https://sdk.minepi.com/pi-sdk.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #0f172a; color: #f8fafc; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .card { background-color: #1e293b; border: 1px solid #334155; border-radius: 0.75rem; }
+        .btn-primary { background-color: #8b5cf6; transition: 0.2s; }
+        .btn-primary:hover { background-color: #7c3aed; }
+        .telemetry-bar { height: 8px; border-radius: 4px; background-color: #334155; overflow: hidden; }
+        .telemetry-fill { height: 100%; background-color: #10b981; transition: width 0.5s ease-in-out; }
+    </style>
+</head>
+<body class="p-4 pb-20">
+
+    <header class="flex justify-between items-center mb-6">
+        <h1 class="text-2xl font-bold text-purple-400">pispace</h1>
+        <span class="text-xs bg-purple-900 text-purple-200 px-2 py-1 rounded">Sandbox Mode</span>
+    </header>
+
+    <nav class="flex space-x-2 mb-6 text-sm">
+        <button onclick="switchTab('marketplace')" class="flex-1 py-2 bg-purple-600 rounded font-semibold">Marketplace</button>
+        <button onclick="switchTab('provider')" class="flex-1 py-2 bg-slate-800 rounded">Provider</button>
+        <button onclick="switchTab('dashboard')" class="flex-1 py-2 bg-slate-800 rounded">Dashboard</button>
+    </nav>
+
+    <section id="marketplace" class="space-y-4">
+        <h2 class="text-lg font-semibold mb-2">Deploy Server</h2>
+        <div class="card p-4 flex justify-between items-center">
+            <div>
+                <h3 class="font-bold text-purple-300">Nano Node</h3>
+                <p class="text-xs text-slate-400">2 vCPU • 4GB RAM • 50GB NVMe</p>
+                <p class="text-sm font-bold mt-2">10 Pi <span class="text-xs font-normal text-slate-400">/mo</span></p>
+            </div>
+            <button onclick="deployServer('Nano')" class="btn-primary px-4 py-2 rounded text-sm font-semibold">Deploy Now</button>
+        </div>
+        <div class="card p-4 flex justify-between items-center border-purple-500 border-2">
+            <div>
+                <h3 class="font-bold text-purple-300">Pro Compute</h3>
+                <p class="text-xs text-slate-400">4 vCPU • 16GB RAM • 200GB NVMe</p>
+                <p class="text-sm font-bold mt-2">35 Pi <span class="text-xs font-normal text-slate-400">/mo</span></p>
+            </div>
+            <button onclick="deployServer('Pro')" class="btn-primary px-4 py-2 rounded text-sm font-semibold">Deploy Now</button>
+        </div>
+    </section>
+
+    <section id="provider" class="hidden space-y-4">
+        <h2 class="text-lg font-semibold mb-2">Node Provider Portal</h2>
+        <div class="card p-6 text-center">
+            <p class="text-sm text-slate-400 mb-4">Connect your idle hardware to earn Pi automatically.</p>
+            <button id="connectBtn" onclick="connectNode()" class="btn-primary px-6 py-3 rounded-full font-bold w-full">Connect Node (Auto-Discovery)</button>
+            <div id="discoveryAnim" class="hidden mt-4 text-purple-300 animate-pulse">
+                Scanning hardware... Detecting CPU/RAM/Storage...
+            </div>
+        </div>
+        <div id="connectedNodes" class="space-y-2 mt-4"></div>
+    </section>
+
+    <section id="dashboard" class="hidden space-y-4">
+        <h2 class="text-lg font-semibold mb-2">Live Infrastructure</h2>
+        <div id="deployedInstances" class="space-y-4">
+            <p class="text-sm text-slate-400 text-center mt-10">No instances deployed yet.</p>
+        </div>
+    </section>
+
+    <script>
+        Pi.init({ version: "2.0", sandbox: true });
+        
+        function switchTab(tabId) {
+            document.querySelectorAll('section').forEach(s => s.classList.add('hidden'));
+            document.getElementById(tabId).classList.remove('hidden');
+        }
+
+        function connectNode() {
+            document.getElementById('discoveryAnim').classList.remove('hidden');
+            document.getElementById('connectBtn').style.display = 'none';
+            
+            setTimeout(() => {
+                document.getElementById('discoveryAnim').classList.add('hidden');
+                document.getElementById('connectBtn').style.display = 'block';
+                document.getElementById('connectBtn').innerText = "Connect Another Node";
+                
+                const nodeDiv = document.createElement('div');
+                nodeDiv.className = 'card p-3 flex justify-between items-center text-sm';
+                nodeDiv.innerHTML = `
+                    <div>
+                        <p class="text-green-400 font-bold">Node Connected</p>
+                        <p class="text-xs text-slate-400">Detected: 8 vCPU, 32GB RAM</p>
+                    </div>
+                    <div class="text-right">
+                        <p class="font-bold">+0.5 Pi</p>
+                        <p class="text-xs text-slate-400">Earning</p>
+                    </div>
+                `;
+                document.getElementById('connectedNodes').appendChild(nodeDiv);
+            }, 3000);
+        }
+
+        async function deployServer(tier) {
+            alert("Initiating Pi Payment for " + tier + " tier...");
+            
+            const dash = document.getElementById('deployedInstances');
+            if(dash.innerHTML.includes('No instances')) dash.innerHTML = '';
+            
+            const instanceDiv = document.createElement('div');
+            instanceDiv.className = 'card p-4';
+            instanceDiv.innerHTML = `
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="font-bold text-purple-300">${tier} Instance</h3>
+                    <span class="text-xs bg-green-900 text-green-300 px-2 py-1 rounded">Running</span>
+                </div>
+                <p class="text-xs text-slate-400 mb-2">SSH: root@192.168.${Math.floor(Math.random() * 255)}.1</p>
+                <div class="space-y-2">
+                    <div>
+                        <div class="flex justify-between text-xs mb-1"><span>CPU</span><span class="cpu-val">0%</span></div>
+                        <div class="telemetry-bar"><div class="telemetry-fill cpu-bar" style="width: 0%"></div></div>
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1"><span>RAM</span><span class="ram-val">0%</span></div>
+                        <div class="telemetry-bar"><div class="telemetry-fill ram-bar" style="width: 0%; background-color: #3b82f6"></div></div>
+                    </div>
+                </div>
+            `;
+            dash.appendChild(instanceDiv);
+            switchTab('dashboard');
+            startTelemetry(instanceDiv);
+        }
+
+        function startTelemetry(instanceDiv) {
+            const cpuBar = instanceDiv.querySelector('.cpu-bar');
+            const cpuVal = instanceDiv.querySelector('.cpu-val');
+            const ramBar = instanceDiv.querySelector('.ram-bar');
+            const ramVal = instanceDiv.querySelector('.ram-val');
+
+            setInterval(() => {
+                const cpu = Math.floor(Math.random() * 40) + 20;
+                const ram = Math.floor(Math.random() * 30) + 40;
+                cpuBar.style.width = cpu + '%';
+                cpuVal.innerText = cpu + '%';
+                ramBar.style.width = ram + '%';
+                ramVal.innerText = ram + '%';
+            }, 2000);
+        }
+    </script>
+</body>
+</html>
