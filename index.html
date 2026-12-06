@@ -74,7 +74,7 @@
     </section>
 
     <script>
-        // 1. Initialize Pi SDK (No sandbox parameter as requested)
+        // 1. Initialize Pi SDK
         async function initPi() {
             try {
                 await Pi.init({ version: "2.0" });
@@ -84,13 +84,12 @@
             }
         }
 
-        // 2. Authenticate User & Exchange Token
+        // 2. Authenticate User & Exchange Token with App Studio
         async function authenticateUser() {
             try {
-                const auth = await Pi.authenticate(["username"], onIncompletePaymentFound);
+                const auth = await Pi.authenticate(["username", "payments"], onIncompletePaymentFound);
                 const accessToken = auth.accessToken;
                 
-                // Exchange token with App Studio Backend
                 const response = await fetch("https://backend.appstudio-u7cm9zhmha0ruwv8.piappengine.com/pi/auth/v1/login", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -99,7 +98,6 @@
                 
                 if (response.ok) {
                     const data = await response.json();
-                    // Session established securely
                     window.piSessionToken = data.sessionToken;
                     document.getElementById('user-display').innerText = "Hi, " + data.user.username;
                     document.getElementById('user-display').classList.replace('bg-purple-900', 'bg-green-800');
@@ -114,6 +112,7 @@
 
         function onIncompletePaymentFound(payment) {
             console.log("Incomplete payment found:", payment);
+            // Here you would typically call your backend to resolve the incomplete payment
         }
 
         // UI Logic
@@ -147,34 +146,82 @@
             }, 3000);
         }
 
+        // 3. Real Pi Payment Flow (U2A)
         async function deployServer(tier) {
-            alert("Initiating Pi Payment for " + tier + " tier...");
+            const prices = { 'Nano': 10, 'Pro': 35 };
+            const amount = prices[tier];
             
-            const dash = document.getElementById('deployedInstances');
-            if(dash.innerHTML.includes('No instances')) dash.innerHTML = '';
-            
-            const instanceDiv = document.createElement('div');
-            instanceDiv.className = 'card p-4';
-            instanceDiv.innerHTML = `
-                <div class="flex justify-between items-center mb-3">
-                    <h3 class="font-bold text-purple-300">${tier} Instance</h3>
-                    <span class="text-xs bg-green-900 text-green-300 px-2 py-1 rounded">Running</span>
-                </div>
-                <p class="text-xs text-slate-400 mb-2">SSH: root@192.168.${Math.floor(Math.random() * 255)}.1</p>
-                <div class="space-y-2">
-                    <div>
-                        <div class="flex justify-between text-xs mb-1"><span>CPU</span><span class="cpu-val">0%</span></div>
-                        <div class="telemetry-bar"><div class="telemetry-fill cpu-bar" style="width: 0%"></div></div>
-                    </div>
-                    <div>
-                        <div class="flex justify-between text-xs mb-1"><span>RAM</span><span class="ram-val">0%</span></div>
-                        <div class="telemetry-bar"><div class="telemetry-fill ram-bar" style="width: 0%; background-color: #3b82f6"></div></div>
-                    </div>
-                </div>
-            `;
-            dash.appendChild(instanceDiv);
-            switchTab('dashboard');
-            startTelemetry(instanceDiv);
+            try {
+                Pi.createPayment({
+                    amount: amount,
+                    memo: `Deploy ${tier} Node on pispace`,
+                    metadata: { tier: tier },
+                }, {
+                    onReadyForServerApproval: async (paymentId) => {
+                        try {
+                            const res = await fetch('/api/approve', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ paymentId })
+                            });
+                            if (!res.ok) throw new Error("Approval failed");
+                        } catch (e) {
+                            console.error(e);
+                            alert("Payment approval error. Check console.");
+                        }
+                    },
+                    onReadyForServerCompletion: async (paymentId, txid) => {
+                        try {
+                            const res = await fetch('/api/complete', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ paymentId, txid })
+                            });
+                            if (!res.ok) throw new Error("Completion failed");
+                            
+                            // Payment Successful! Update UI
+                            const dash = document.getElementById('deployedInstances');
+                            if(dash.innerHTML.includes('No instances')) dash.innerHTML = '';
+                            
+                            const instanceDiv = document.createElement('div');
+                            instanceDiv.className = 'card p-4';
+                            instanceDiv.innerHTML = `
+                                <div class="flex justify-between items-center mb-3">
+                                    <h3 class="font-bold text-purple-300">${tier} Instance</h3>
+                                    <span class="text-xs bg-green-900 text-green-300 px-2 py-1 rounded">Running</span>
+                                </div>
+                                <p class="text-xs text-slate-400 mb-2">SSH: root@192.168.${Math.floor(Math.random() * 255)}.1</p>
+                                <div class="space-y-2">
+                                    <div>
+                                        <div class="flex justify-between text-xs mb-1"><span>CPU</span><span class="cpu-val">0%</span></div>
+                                        <div class="telemetry-bar"><div class="telemetry-fill cpu-bar" style="width: 0%"></div></div>
+                                    </div>
+                                    <div>
+                                        <div class="flex justify-between text-xs mb-1"><span>RAM</span><span class="ram-val">0%</span></div>
+                                        <div class="telemetry-bar"><div class="telemetry-fill ram-bar" style="width: 0%; background-color: #3b82f6"></div></div>
+                                    </div>
+                                </div>
+                            `;
+                            dash.appendChild(instanceDiv);
+                            switchTab('dashboard');
+                            startTelemetry(instanceDiv);
+
+                        } catch (e) {
+                            console.error(e);
+                            alert("Payment completion error.");
+                        }
+                    },
+                    onCancel: (paymentId) => {
+                        alert("Payment cancelled by user.");
+                    },
+                    onError: (error, payment) => {
+                        console.error(error);
+                        alert("An error occurred during payment.");
+                    }
+                });
+            } catch (error) {
+                console.error("Payment creation error:", error);
+            }
         }
 
         function startTelemetry(instanceDiv) {
