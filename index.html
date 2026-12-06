@@ -27,7 +27,6 @@
                 <button id="login-btn" onclick="authenticateUser()" class="hidden text-xs bg-purple-600 hover:bg-purple-500 text-white px-3 py-1 rounded font-bold transition">Login with Pi</button>
             </div>
         </div>
-        <!-- شريط التشخيص -->
         <div id="debug-bar" class="text-xs text-yellow-400 bg-black p-2 rounded hidden overflow-auto max-h-24"></div>
     </header>
 
@@ -99,11 +98,10 @@
 
             logDebug("Pi SDK found. Initializing...");
             try {
-                // إضافة sandbox:true لضمان العمل على شبكة الاختبار
-                await Pi.init({ version: "2.0", sandbox: true });
+                // إزالة sandbox: true لأن Pi Browser يكتشف الشبكة تلقائياً
+                await Pi.init({ version: "2.0" });
                 logDebug("Pi.init successful. Starting Auth...");
                 
-                // مؤقت احتياطي: إذا تأخرت المصادقة 5 ثوانٍ، أظهر الزر
                 const authTimeout = setTimeout(() => {
                     if(document.getElementById('auth-status').innerText === "Authenticating...") {
                         showLoginBtn("Timeout. Tap to Login.");
@@ -126,25 +124,32 @@
                 logDebug("Auth successful. Exchanging token...");
                 const accessToken = auth.accessToken;
                 
-                const response = await fetch("https://backend.appstudio-u7cm9zhmha0ruwv8.piappengine.com/pi/auth/v1/login", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ accessToken: accessToken })
-                });
-                
-                if (response.ok) {
-                    const data = await response.json();
-                    window.piSessionToken = data.sessionToken;
+                // محاولة الاتصال بالخادم
+                try {
+                    const response = await fetch("https://backend.appstudio-u7cm9zhmha0ruwv8.piappengine.com/pi/auth/v1/login", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ accessToken: accessToken })
+                    });
                     
-                    const statusEl = document.getElementById('auth-status');
-                    statusEl.innerText = "Hi, " + data.user.username;
-                    statusEl.classList.replace('bg-purple-900', 'bg-green-800');
-                    document.getElementById('login-btn').classList.add('hidden');
-                    debugBar.classList.add('hidden'); // إخفاء التشخيص عند النجاح
-                } else {
-                    logDebug("Backend rejected token. Status: " + response.status);
-                    showLoginBtn("Auth Failed");
+                    if (response.ok) {
+                        const data = await response.json();
+                        window.piSessionToken = data.sessionToken;
+                        
+                        const statusEl = document.getElementById('auth-status');
+                        statusEl.innerText = "Hi, " + data.user.username;
+                        statusEl.classList.replace('bg-purple-900', 'bg-green-800');
+                        document.getElementById('login-btn').classList.add('hidden');
+                        debugBar.classList.add('hidden'); 
+                    } else {
+                        logDebug("Backend rejected token. Status: " + response.status);
+                        showLoginBtn("Auth Failed");
+                    }
+                } catch (fetchError) {
+                    logDebug("Network Fetch Error: " + fetchError.message);
+                    showLoginBtn("Network Error");
                 }
+                
             } catch (error) {
                 if(authTimeout) clearTimeout(authTimeout);
                 logDebug("Auth Catch Error: " + error.message);
