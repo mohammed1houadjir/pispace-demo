@@ -12,13 +12,15 @@
         .card { background-color: #1e293b; border: 1px solid #334155; border-radius: 0.75rem; }
         .btn-primary { background-color: #8b5cf6; transition: 0.2s; }
         .btn-primary:hover { background-color: #7c3aed; }
+        .btn-a2u { background-color: #10b981; transition: 0.2s; }
+        .btn-a2u:hover { background-color: #059669; }
     </style>
 </head>
 <body class="p-4 pb-20">
 
     <header class="flex flex-col mb-6 space-y-2">
         <div class="flex justify-between items-center">
-            <h1 class="text-2xl font-bold text-purple-400">pispace</h1>
+            <h1 class="text-2xl font-bold text-purple-400">pispace (Testnet)</h1>
             <div id="auth-area" class="flex items-center space-x-2">
                 <span id="auth-status" class="text-xs bg-purple-900 text-purple-200 px-2 py-1 rounded">Authenticating...</span>
                 <button id="login-btn" onclick="authenticateUser()" class="hidden text-xs bg-purple-600 hover:bg-purple-500 text-white px-3 py-1 rounded font-bold transition">Login with Pi</button>
@@ -57,7 +59,12 @@
         <h2 class="text-lg font-semibold mb-2">Node Provider Portal</h2>
         <div class="card p-6 text-center">
             <p class="text-sm text-slate-400 mb-4">Connect your idle hardware to earn Pi automatically.</p>
-            <button onclick="connectNode()" class="btn-primary px-6 py-3 rounded-full font-bold w-full">Connect Node (Auto-Discovery)</button>
+            <button onclick="connectNode()" class="btn-primary px-6 py-3 rounded-full font-bold w-full mb-4">Connect Node (Auto-Discovery)</button>
+            
+            <!-- زر A2U الجديد لاختبار الدفع من التطبيق للمستخدم -->
+            <hr class="border-slate-600 my-4">
+            <p class="text-xs text-green-400 mb-2">Testnet A2U Requirement Test</p>
+            <button onclick="payUserA2U()" class="btn-a2u px-6 py-2 rounded text-sm font-bold w-full text-white">Claim 0.01 Test-Pi Reward (A2U)</button>
         </div>
     </section>
 
@@ -86,26 +93,19 @@
         }
 
         async function initPi() {
-            logDebug("Page loaded. Checking Pi SDK...");
-            
             if (typeof Pi === 'undefined') {
                 showLoginBtn("Pi SDK Not Loaded");
                 return;
             }
 
-            logDebug("Pi SDK found. Initializing...");
             try {
                 await Pi.init({ version: "2.0" });
-                logDebug("Pi.init successful. Starting Auth...");
-                
                 const authTimeout = setTimeout(() => {
                     if(document.getElementById('auth-status').innerText === "Authenticating...") {
                         showLoginBtn("Timeout. Tap to Login.");
                     }
                 }, 5000);
-
                 authenticateUser(authTimeout);
-
             } catch (e) {
                 logDebug("Pi.init Error: " + e.message);
                 showLoginBtn("Init Error");
@@ -114,37 +114,31 @@
 
         async function authenticateUser(authTimeout) {
             try {
-                const auth = await Pi.authenticate(["username", "payments"], onIncompletePaymentFound);
+                // إضافة wallet_address الإلزامية لعمليات A2U
+                const auth = await Pi.authenticate(["username", "payments", "wallet_address"], onIncompletePaymentFound);
                 if(authTimeout) clearTimeout(authTimeout);
                 
-                logDebug("Auth successful. Exchanging token...");
+                logDebug("Auth successful. Verifying...");
                 const accessToken = auth.accessToken;
                 
-                try {
-                    // التعديل الجوهري: التوجه مباشرة إلى واجهة Pi الرسمية
-                    const response = await fetch("https://api.minepi.com/v2/me", {
-                        method: "GET",
-                        headers: { "Authorization": `Bearer ${accessToken}` }
-                    });
-                    
-                    if (response.ok) {
-                        const data = await response.json();
-                        window.piUser = data; // تخزين بيانات المستخدم الموثوقة
-                        
-                        const statusEl = document.getElementById('auth-status');
-                        statusEl.innerText = "Hi, " + data.username;
-                        statusEl.classList.replace('bg-purple-900', 'bg-green-800');
-                        document.getElementById('login-btn').classList.add('hidden');
-                        debugBar.classList.add('hidden'); 
-                    } else {
-                        logDebug("Pi API rejected token. Status: " + response.status);
-                        showLoginBtn("Auth Failed");
-                    }
-                } catch (fetchError) {
-                    logDebug("Network Fetch Error: " + fetchError.message);
-                    showLoginBtn("Network Error");
-                }
+                const response = await fetch("https://api.minepi.com/v2/me", {
+                    method: "GET",
+                    headers: { "Authorization": `Bearer ${accessToken}` }
+                });
                 
+                if (response.ok) {
+                    const data = await response.json();
+                    window.piUser = data;
+                    
+                    const statusEl = document.getElementById('auth-status');
+                    statusEl.innerText = "Hi, " + data.username;
+                    statusEl.classList.replace('bg-purple-900', 'bg-green-800');
+                    document.getElementById('login-btn').classList.add('hidden');
+                    debugBar.classList.add('hidden'); 
+                } else {
+                    logDebug("Pi API rejected token.");
+                    showLoginBtn("Auth Failed");
+                }
             } catch (error) {
                 if(authTimeout) clearTimeout(authTimeout);
                 logDebug("Auth Catch Error: " + error.message);
@@ -163,6 +157,7 @@
             alert("Node connected! (Simulated)");
         }
 
+        // دالة U2A (دفع من المستخدم للتطبيق)
         async function deployServer(tier) {
             if (!window.piUser) {
                 alert("Please login with Pi first to deploy.");
@@ -207,6 +202,36 @@
                     onError: (error) => { alert("Payment error."); }
                 });
             } catch (error) { console.error(error); }
+        }
+
+        // دالة A2U الجديدة (دفع من التطبيق للمستخدم)
+        async function payUserA2U() {
+            if (!window.piUser || !window.piUser.uid) {
+                alert("Please login with Pi first.");
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/a2u-pay', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        uid: window.piUser.uid, 
+                        amount: 0.01, 
+                        memo: 'A2U Testnet Reward' 
+                    })
+                });
+                
+                const data = await res.json();
+                
+                if (data.success) {
+                    alert(`Success! Payment sent to user.\nTXID: ${data.txid}`);
+                } else {
+                    alert(`A2U Error: ${data.error}`);
+                }
+            } catch (e) {
+                alert("Network Error: " + e.message);
+            }
         }
 
         window.onload = initPi;
