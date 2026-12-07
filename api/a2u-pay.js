@@ -1,4 +1,3 @@
-// استيراد الحزمة مرة واحدة في الأعلى (هذا يحل مشكلة not a constructor)
 import PiNetwork from 'pi-backend';
 
 export default async function handler(req, res) {
@@ -12,26 +11,30 @@ export default async function handler(req, res) {
         const walletSeed = process.env.PI_WALLET_SEED;
         
         if (!walletSeed || !walletSeed.startsWith('S')) {
-             return res.status(500).json({ error: 'Invalid PI_WALLET_SEED. It must start with S.' });
+            return res.status(500).json({ error: 'Invalid PI_WALLET_SEED. It must start with S.' });
         }
 
-        // 1. تهيئة PiNetwork (الآن سيعمل بشكل صحيح)
         const pi = new PiNetwork(apiKey, walletSeed);
 
-        // 2. جلب أي معاملات عالقة وإلغائها
-        try {
-            const incompletePayments = await pi.getIncompleteServerPayments();
-            if (incompletePayments && incompletePayments.length > 0) {
-                for (const payment of incompletePayments) {
-                    console.log("Cancelling stuck payment:", payment.identifier);
+        // 1. البحث عن أي معاملة عالقة ومحاولة إلغائها
+        const incompletePayments = await pi.getIncompleteServerPayments();
+        if (incompletePayments && incompletePayments.length > 0) {
+            for (const payment of incompletePayments) {
+                try {
+                    console.log(`Attempting to cancel stuck payment: ${payment.identifier}`);
                     await pi.cancelPayment(payment.identifier);
+                    console.log(`Successfully cancelled stuck payment: ${payment.identifier}`);
+                } catch (cancelError) {
+                    console.error(`Failed to cancel payment ${payment.identifier}:`, cancelError.message);
+                    // إذا فشل الإلغاء، نعيد خطأ واضحًا للمستخدم
+                    return res.status(400).json({ 
+                        error: `Cannot create new payment. A stuck payment (${payment.identifier}) exists and could not be cancelled. Please try again later.` 
+                    });
                 }
             }
-        } catch (cleanupError) {
-            console.warn("Cleanup warning:", cleanupError.message);
         }
 
-        // 3. إنشاء المعاملة الجديدة
+        // 2. إنشاء المعاملة الجديدة (فقط إذا لم تعد هناك معاملات عالقة)
         const paymentId = await pi.createPayment({
             amount: amount,
             memo: memo || 'A2U Reward',
@@ -39,10 +42,7 @@ export default async function handler(req, res) {
             uid: uid
         });
 
-        // 4. إرسال المعاملة إلى البلوكتشين
         const txid = await pi.submitPayment(paymentId);
-
-        // 5. إكمال المعاملة
         await pi.completePayment(paymentId, txid);
 
         return res.status(200).json({ success: true, paymentId, txid });
