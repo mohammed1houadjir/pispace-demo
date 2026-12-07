@@ -61,7 +61,7 @@
             <p class="text-sm text-slate-400 mb-4">Connect your idle hardware to earn Pi automatically.</p>
             <button onclick="connectNode()" class="btn-primary px-6 py-3 rounded-full font-bold w-full mb-4">Connect Node (Auto-Discovery)</button>
             
-            <!-- زر A2U الجديد لاختبار الدفع من التطبيق للمستخدم -->
+            <!-- قسم اختبار A2U -->
             <hr class="border-slate-600 my-4">
             <p class="text-xs text-green-400 mb-2">Testnet A2U Requirement Test</p>
             <button onclick="payUserA2U()" class="btn-a2u px-6 py-2 rounded text-sm font-bold w-full text-white">Claim 0.01 Test-Pi Reward (A2U)</button>
@@ -204,7 +204,7 @@
             } catch (error) { console.error(error); }
         }
 
-        // دالة A2U الجديدة (دفع من التطبيق للمستخدم)
+        // دالة A2U (دفع من التطبيق للمستخدم) - مع التقاط دقيق للأخطاء
         async function payUserA2U() {
             if (!window.piUser || !window.piUser.uid) {
                 alert("Please login with Pi first.");
@@ -222,15 +222,23 @@
                     })
                 });
                 
-                const data = await res.json();
+                // التحقق مما إذا كان الخادم أرجع JSON أو HTML (في حالة خطأ 500)
+                const contentType = res.headers.get("content-type");
+                let data;
+                if (contentType && contentType.indexOf("application/json") !== -1) {
+                    data = await res.json();
+                } else {
+                    const textError = await res.text();
+                    throw new Error(`Server returned non-JSON: ${textError.substring(0, 100)}...`);
+                }
                 
                 if (data.success) {
-                    alert(`Success! Payment sent to user.\nTXID: ${data.txid}`);
+                    alert(`Success! TXID: ${data.txid}`);
                 } else {
-                    alert(`A2U Error: ${data.error}`);
+                    alert(`A2U Error: ${data.error || JSON.stringify(data)}`);
                 }
             } catch (e) {
-                alert("Network Error: " + e.message);
+                alert("Fetch Error: " + e.message);
             }
         }
 
