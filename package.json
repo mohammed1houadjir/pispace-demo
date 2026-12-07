@@ -1,7 +1,10 @@
 {
   "name": "pispace-demo",
   "version": "1.0.0",
+  "scripts": {
+    "build": "echo 'No build step required'"
+  },
   "dependencies": {
-    "pi-backend": "^1.0.0"
+    "pi-backend": "latest"
   }
 }
