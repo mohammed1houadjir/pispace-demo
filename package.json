@@ -1,0 +1,7 @@
+{
+  "name": "pispace-demo",
+  "version": "1.0.0",
+  "dependencies": {
+    "pi-backend": "^1.0.0"
+  }
+}
