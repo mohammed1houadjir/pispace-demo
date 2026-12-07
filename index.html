@@ -222,20 +222,20 @@
                     })
                 });
                 
-                // التحقق مما إذا كان الخادم أرجع JSON أو HTML (في حالة خطأ 500)
-                const contentType = res.headers.get("content-type");
+                // التحقق مما إذا كان الخادم أرجع JSON أو نصاً عادياً (في حالة خطأ 500 مثلاً)
                 let data;
+                const contentType = res.headers.get("content-type");
                 if (contentType && contentType.indexOf("application/json") !== -1) {
                     data = await res.json();
                 } else {
                     const textError = await res.text();
-                    throw new Error(`Server returned non-JSON: ${textError.substring(0, 100)}...`);
+                    data = { error: textError };
                 }
                 
                 if (data.success) {
                     alert(`Success! TXID: ${data.txid}`);
                 } else {
-                    alert(`A2U Error: ${data.error || JSON.stringify(data)}`);
+                    alert(`A2U Error Details: ${data.error || JSON.stringify(data)}`);
                 }
             } catch (e) {
                 alert("Fetch Error: " + e.message);
