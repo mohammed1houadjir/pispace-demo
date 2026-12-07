@@ -8,8 +8,23 @@ export default async function handler(req, res) {
 
     try {
         const pi = new PiNetwork(process.env.PI_NETWORK_API_KEY, process.env.PI_WALLET_SEED);
-        
-        // 1. إنشاء المعاملة
+
+        // 1. معالجة أي معاملة عالقة قبل إنشاء معاملة جديدة
+        try {
+            const incompletePayments = await pi.getIncompleteServerPayments();
+            if (incompletePayments && incompletePayments.length > 0) {
+                for (const payment of incompletePayments) {
+                    console.log("Found incomplete payment, cancelling:", payment.identifier);
+                    // محاولة إلغاء المعاملة العالقة
+                    await pi.cancelPayment(payment.identifier);
+                }
+            }
+        } catch (cleanupError) {
+            console.warn("Warning during cleanup of incomplete payments:", cleanupError.message);
+            // نكمل على أي حال، فقد تكون المعاملة العالقة لا تزال قابلة للإكمال
+        }
+
+        // 2. إنشاء معاملة A2U جديدة
         const paymentId = await pi.createPayment({
             amount: amount,
             memo: memo || 'A2U Reward',
@@ -17,10 +32,10 @@ export default async function handler(req, res) {
             uid: uid
         });
 
-        // 2. إرسال المعاملة إلى البلوكتشين
+        // 3. إرسال المعاملة إلى البلوكتشين
         const txid = await pi.submitPayment(paymentId);
 
-        // 3. إكمال المعاملة (تأكيد للمستخدم)
+        // 4. إكمال المعاملة
         const completedPayment = await pi.completePayment(paymentId, txid);
 
         return res.status(200).json({ success: true, paymentId, txid, payment: completedPayment });
@@ -28,4 +43,4 @@ export default async function handler(req, res) {
         console.error('A2U Error:', error);
         return res.status(500).json({ error: error.message });
     }
-  }
+}
