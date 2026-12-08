@@ -2,11 +2,8 @@
   "name": "pispace-demo",
   "version": "1.0.0",
   "type": "module",
-  "scripts": {
-    "build": "echo 'Build step skipped successfully'"
-  },
   "dependencies": {
-    "@upstash/redis": "^1.34.0",
-    "pi-backend": "0.1.3"
+    "pi-backend": "0.1.3",
+    "@upstash/redis": "^1.34.0"
   }
 }
