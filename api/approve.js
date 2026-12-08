@@ -1,24 +1,31 @@
+const PI_API = 'https://api.minepi.com/v2';
+
 export default async function handler(req, res) {
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-    const { paymentId } = req.body;
-    if (!paymentId) return res.status(400).json({ error: 'Missing paymentId' });
+
+    const { paymentId, tier } = req.body;
+    const apiKey = process.env.PI_NETWORK_API_KEY;
+
+    if (!paymentId || !tier || !apiKey) return res.status(400).json({ error: 'Missing parameters' });
+
+    const prices = { 'Nano': 10, 'Pro': 35 };
+    const expectedAmount = prices[tier];
+
+    if (!expectedAmount) return res.status(400).json({ error: 'Invalid tier' });
 
     try {
-        const apiKey = process.env.PI_NETWORK_API_KEY;
-        if (!apiKey) throw new Error('Missing API Key');
-
-        // 1. Verify payment details with Pi Platform
-        const paymentRes = await fetch(`https://api.minepi.com/v2/payments/${paymentId}`, {
+        const pRes = await fetch(`${PI_API}/payments/${paymentId}`, {
             headers: { Authorization: `Key ${apiKey}` }
         });
         
-        if (!paymentRes.ok) throw new Error('Failed to fetch payment');
-        const payment = await paymentRes.json();
+        if (!pRes.ok) throw new Error('Payment not found');
+        const payment = await pRes.json();
 
-        // Note: You can add logic here to verify payment.amount matches your expected prices.
+        if (payment.amount !== expectedAmount) {
+            return res.status(400).json({ error: 'Invalid payment amount' });
+        }
 
-        // 2. Approve the payment
-        const approveRes = await fetch(`https://api.minepi.com/v2/payments/${paymentId}/approve`, {
+        const approveRes = await fetch(`${PI_API}/payments/${paymentId}/approve`, {
             method: 'POST',
             headers: { Authorization: `Key ${apiKey}` }
         });
@@ -27,7 +34,7 @@ export default async function handler(req, res) {
         
         return res.status(200).json({ message: 'Approved successfully' });
     } catch (error) {
-        console.error(error);
-        return res.status(500).json({ error: error.message });
+        console.error('Approve Error:', error.message);
+        return res.status(500).json({ error: 'Internal server error' });
     }
 }
