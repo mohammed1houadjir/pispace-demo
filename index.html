@@ -3,7 +3,6 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.minepi.com https://cdn.tailwindcss.com; connect-src 'self' https://socialchain.app https://api.minepi.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://*.pinet.com https://*.minepi.com;">
     <title>pispace - Decentralized Cloud</title>
     <script src="https://sdk.minepi.com/pi-sdk.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
@@ -14,8 +13,7 @@
         .btn-primary:hover { background-color: #7c3aed; }
         .btn-a2u { background-color: #10b981; transition: 0.2s; }
         .btn-a2u:hover { background-color: #059669; }
-        .btn-logout { background-color: #ef4444; transition: 0.2s; }
-        .btn-logout:hover { background-color: #dc2626; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
     </style>
 </head>
 <body class="p-4 pb-20">
@@ -23,10 +21,9 @@
     <header class="flex flex-col mb-6 space-y-2">
         <div class="flex justify-between items-center">
             <h1 class="text-2xl font-bold text-purple-400">pispace (Testnet)</h1>
-            <div id="auth-area" class="flex items-center space-x-2">
+            <div class="flex items-center space-x-2">
                 <span id="auth-status" class="text-xs bg-purple-900 text-purple-200 px-2 py-1 rounded">Authenticating...</span>
                 <button id="login-btn" onclick="authenticateUser()" class="hidden text-xs bg-purple-600 hover:bg-purple-500 text-white px-3 py-1 rounded font-bold transition">Login with Pi</button>
-                <!-- زر تسجيل الخروج الجديد -->
                 <button id="logout-btn" onclick="logoutUser()" class="hidden text-xs bg-red-600 hover:bg-red-500 text-white px-3 py-1 rounded font-bold transition">Logout</button>
             </div>
         </div>
@@ -36,7 +33,7 @@
     <nav class="flex space-x-2 mb-6 text-sm">
         <button onclick="switchTab('marketplace')" class="flex-1 py-2 bg-purple-600 rounded font-semibold">Marketplace</button>
         <button onclick="switchTab('provider')" class="flex-1 py-2 bg-slate-800 rounded">Provider</button>
-        <button onclick="switchTab('dashboard')" class="flex-1 py-2 bg-slate-800 rounded">Dashboard</button>
+        <button onclick="switchTab('dashboard')" class="flex-1 py-2 bg-slate-800 rounded">Receipts</button>
     </nav>
 
     <section id="marketplace" class="space-y-4">
@@ -62,197 +59,284 @@
     <section id="provider" class="hidden space-y-4">
         <h2 class="text-lg font-semibold mb-2">Node Provider Portal</h2>
         <div class="card p-6 text-center">
-            <p class="text-sm text-slate-400 mb-4">Connect your idle hardware to earn Pi automatically.</p>
-            <button onclick="connectNode()" class="btn-primary px-6 py-3 rounded-full font-bold w-full mb-4">Connect Node (Auto-Discovery)</button>
-            
+            <p class="text-sm text-slate-400 mb-4">Node registration is not available yet.</p>
             <hr class="border-slate-600 my-4">
             <p class="text-xs text-green-400 mb-2">Testnet A2U Requirement Test</p>
-            <button onclick="payUserA2U()" class="btn-a2u px-6 py-2 rounded text-sm font-bold w-full text-white">Claim 0.01 Test-Pi Reward (A2U)</button>
+            <button id="a2u-btn" onclick="payUserA2U()" class="btn-a2u px-6 py-2 rounded text-sm font-bold w-full text-white">Claim 0.01 Test-Pi Reward (A2U)</button>
         </div>
     </section>
 
     <section id="dashboard" class="hidden space-y-4">
-        <h2 class="text-lg font-semibold mb-2">Live Infrastructure</h2>
-        <div id="deployedInstances" class="space-y-4">
-            <p class="text-sm text-slate-400 text-center mt-10">No instances deployed yet.</p>
-        </div>
+        <h2 class="text-lg font-semibold mb-2">Payment Receipts (this device)</h2>
+        <div id="deployedInstances" class="space-y-4"></div>
     </section>
 
     <script>
+        const PI_SANDBOX = false;
+        const STORE_KEY = 'pispace_receipts_v2';
+
         const debugBar = document.getElementById('debug-bar');
+        const statusEl = document.getElementById('auth-status');
+        let isA2UProcessing = false;
+        let isAuthInProgress = false;
+        let isPaying = false;
 
         function logDebug(msg) {
             debugBar.classList.remove('hidden');
-            debugBar.innerText += msg + "\n";
+            debugBar.textContent += msg + "\n";
             console.log(msg);
         }
 
-        function showLoginBtn(msg = "Auth Failed") {
-            document.getElementById('auth-status').innerText = msg;
-            document.getElementById('auth-status').classList.remove('bg-purple-900', 'bg-green-800');
-            document.getElementById('auth-status').classList.add('bg-red-800');
+        function setStatus(text, cls) {
+            statusEl.textContent = text;
+            statusEl.className = 'text-xs px-2 py-1 rounded ' + cls;
+        }
+
+        function showLoginBtn(msg) {
+            setStatus(msg || 'Auth Failed', 'bg-red-800 text-red-100');
             document.getElementById('login-btn').classList.remove('hidden');
             document.getElementById('logout-btn').classList.add('hidden');
-            logDebug("Button shown: " + msg);
         }
 
         function showLogoutBtn(username) {
-            document.getElementById('auth-status').innerText = "Hi, " + username;
-            document.getElementById('auth-status').classList.remove('bg-purple-900', 'bg-red-800');
-            document.getElementById('auth-status').classList.add('bg-green-800');
+            setStatus('Hi, ' + username, 'bg-green-800 text-green-100');
             document.getElementById('login-btn').classList.add('hidden');
             document.getElementById('logout-btn').classList.remove('hidden');
         }
 
-        // دالة تسجيل الخروج
         function logoutUser() {
-            // مسح الجلسة المحلية
             window.piAccessToken = null;
             window.piUser = null;
-            
-            // إعادة تحميل الصفحة لإجبار التطبيق على طلب المصادقة من جديد
-            window.location.reload();
+            showLoginBtn('Logged out');
+            renderReceipts();
         }
 
-        async function initPi() {
-            if (typeof Pi === 'undefined') {
-                showLoginBtn("Pi SDK Not Loaded");
+        function loadReceipts() {
+            try {
+                const all = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+                const uid = window.piUser && window.piUser.uid;
+                return uid && Array.isArray(all[uid]) ? all[uid] : [];
+            } catch (e) { return []; }
+        }
+
+        function saveReceipt(receipt) {
+            try {
+                const all = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+                const uid = window.piUser.uid;
+                all[uid] = [receipt].concat(all[uid] || []).slice(0, 50);
+                localStorage.setItem(STORE_KEY, JSON.stringify(all));
+            } catch (e) { console.error('Receipt save error:', e); }
+        }
+
+        function renderReceipts() {
+            const dash = document.getElementById('deployedInstances');
+            dash.textContent = '';
+            const items = loadReceipts();
+
+            if (!window.piUser) {
+                const p = document.createElement('p');
+                p.className = 'text-sm text-slate-400 text-center mt-10';
+                p.textContent = 'Login with Pi to see your receipts.';
+                dash.appendChild(p);
+                return;
+            }
+            if (!items.length) {
+                const p = document.createElement('p');
+                p.className = 'text-sm text-slate-400 text-center mt-10';
+                p.textContent = 'No payments yet.';
+                dash.appendChild(p);
                 return;
             }
 
+            items.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'card p-4';
+
+                const row = document.createElement('div');
+                row.className = 'flex justify-between items-center';
+                const h = document.createElement('h3');
+                h.className = 'font-bold text-purple-300';
+                h.textContent = String(item.tier) + ' Node';
+                const st = document.createElement('span');
+                st.className = 'text-xs text-green-400';
+                st.textContent = 'Paid';
+                row.appendChild(h);
+                row.appendChild(st);
+
+                const meta = document.createElement('p');
+                meta.className = 'text-xs text-slate-400 mt-1';
+                const tx = item.txid ? String(item.txid).slice(0, 12) + '...' : 'n/a';
+                meta.textContent = new Date(item.createdAt).toLocaleString() + ' • TX: ' + tx;
+
+                card.appendChild(row);
+                card.appendChild(meta);
+                dash.appendChild(card);
+            });
+        }
+
+        async function onIncompletePaymentFound(payment) {
+            if (!payment || !payment.identifier) return;
             try {
-                await Pi.init({ version: "2.0" });
-                const authTimeout = setTimeout(() => {
-                    if(document.getElementById('auth-status').innerText === "Authenticating...") {
-                        showLoginBtn("Timeout. Tap to Login.");
-                    }
-                }, 5000);
-                authenticateUser(authTimeout);
+                const txid = payment.transaction && payment.transaction.txid ? payment.transaction.txid : null;
+                const endpoint = txid ? '/api/complete' : '/api/cancel';
+                const res = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ paymentId: payment.identifier, txid: txid })
+                });
+                if (!res.ok) logDebug('Incomplete payment handler failed: ' + res.status);
             } catch (e) {
-                logDebug("Pi.init Error: " + e.message);
-                showLoginBtn("Init Error");
+                logDebug('Incomplete payment error: ' + e.message);
+            }
+        }
+
+        async function initPi() {
+            renderReceipts();
+            if (typeof Pi === 'undefined') {
+                showLoginBtn('Pi SDK Not Loaded');
+                return;
+            }
+            try {
+                await Pi.init({ version: "2.0", sandbox: PI_SANDBOX });
+                const authTimeout = setTimeout(() => {
+                    if (statusEl.textContent === 'Authenticating...') showLoginBtn('Timeout. Tap to Login.');
+                }, 6000);
+                await authenticateUser(authTimeout);
+            } catch (e) {
+                logDebug('Pi.init Error: ' + e.message);
+                showLoginBtn('Init Error');
             }
         }
 
         async function authenticateUser(authTimeout) {
+            if (isAuthInProgress) return;
+            isAuthInProgress = true;
             try {
                 const auth = await Pi.authenticate(["username", "payments", "wallet_address"], onIncompletePaymentFound);
-                if(authTimeout) clearTimeout(authTimeout);
-                
-                logDebug("Auth successful. Verifying...");
-                window.piAccessToken = auth.accessToken;
-                
+                if (authTimeout) clearTimeout(authTimeout);
+
                 const response = await fetch("https://api.minepi.com/v2/me", {
-                    method: "GET",
-                    headers: { "Authorization": `Bearer ${window.piAccessToken}` }
+                    headers: { "Authorization": "Bearer " + auth.accessToken }
                 });
-                
+
                 if (response.ok) {
-                    const data = await response.json();
-                    window.piUser = data;
-                    
-                    showLogoutBtn(data.username);
-                    debugBar.classList.add('hidden'); 
+                    window.piAccessToken = auth.accessToken;
+                    window.piUser = await response.json();
+                    showLogoutBtn(window.piUser.username);
+                    debugBar.classList.add('hidden');
+                    renderReceipts();
                 } else {
-                    logDebug("Pi API rejected token.");
-                    showLoginBtn("Auth Failed");
+                    logDebug('Pi API rejected token: ' + response.status);
+                    showLoginBtn('Auth Failed');
                 }
             } catch (error) {
-                if(authTimeout) clearTimeout(authTimeout);
-                logDebug("Auth Catch Error: " + error.message);
-                showLoginBtn("Auth Error");
+                if (authTimeout) clearTimeout(authTimeout);
+                logDebug('Auth Error: ' + (error && error.message ? error.message : error));
+                showLoginBtn('Auth Error');
+            } finally {
+                isAuthInProgress = false;
             }
         }
-
-        function onIncompletePaymentFound(payment) { console.log(payment); }
 
         function switchTab(tabId) {
             document.querySelectorAll('section').forEach(s => s.classList.add('hidden'));
             document.getElementById(tabId).classList.remove('hidden');
+            if (tabId === 'dashboard') renderReceipts();
         }
 
-        function connectNode() {
-            alert("Node connected! (Simulated)");
-        }
+        function deployServer(tier) {
+            if (!window.piUser) { alert('Please login with Pi first to deploy.'); return; }
+            if (isPaying) return;
 
-        async function deployServer(tier) {
-            if (!window.piUser) {
-                alert("Please login with Pi first to deploy.");
-                return;
-            }
-
-            const prices = { 'Nano': 10, 'Pro': 35 };
+            const prices = { Nano: 10, Pro: 35 };
             const amount = prices[tier];
-            
+            if (!amount) return;
+
+            isPaying = true;
             try {
                 Pi.createPayment({
                     amount: amount,
-                    memo: `Deploy ${tier} Node on pispace`,
-                    metadata: { tier: tier },
+                    memo: 'Deploy ' + tier + ' Node on pispace',
+                    metadata: { tier: tier }
                 }, {
                     onReadyForServerApproval: async (paymentId) => {
                         try {
                             const res = await fetch('/api/approve', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ paymentId })
+                                body: JSON.stringify({ paymentId: paymentId, tier: tier })
                             });
-                            if (!res.ok) throw new Error("Approval failed");
-                        } catch (e) { alert("Payment approval error."); }
+                            if (!res.ok) throw new Error('Approval failed: ' + res.status);
+                        } catch (e) {
+                            logDebug(e.message);
+                            alert('Payment approval failed.');
+                            isPaying = false;
+                        }
                     },
                     onReadyForServerCompletion: async (paymentId, txid) => {
                         try {
                             const res = await fetch('/api/complete', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ paymentId, txid })
+                                body: JSON.stringify({ paymentId: paymentId, txid: txid, tier: tier })
                             });
-                            if (!res.ok) throw new Error("Completion failed");
-                            
-                            alert("Payment Successful!");
+                            if (!res.ok) throw new Error('Completion failed: ' + res.status);
+
+                            saveReceipt({ tier: tier, txid: txid, paymentId: paymentId, createdAt: new Date().toISOString() });
                             switchTab('dashboard');
-                            const dash = document.getElementById('deployedInstances');
-                            dash.innerHTML = `<div class="card p-4"><h3 class="font-bold text-purple-300">${tier} Instance</h3><p class="text-xs text-green-400">Running</p></div>`;
-                        } catch (e) { alert("Payment completion error."); }
+                            alert('Payment successful.');
+                        } catch (e) {
+                            logDebug(e.message);
+                            alert('Payment completion failed.');
+                        } finally {
+                            isPaying = false;
+                        }
                     },
-                    onCancel: () => { alert("Payment cancelled."); },
-                    onError: (error) => { alert("Payment error."); }
+                    onCancel: () => { isPaying = false; alert('Payment cancelled.'); },
+                    onError: (error) => {
+                        isPaying = false;
+                        logDebug('Payment error: ' + (error && error.message ? error.message : error));
+                        alert('Payment error.');
+                    }
                 });
-            } catch (error) { console.error(error); }
+            } catch (error) {
+                isPaying = false;
+                logDebug('createPayment error: ' + error.message);
+            }
         }
 
         async function payUserA2U() {
-            if (!window.piAccessToken) {
-                alert("Please login with Pi first.");
-                return;
-            }
+            if (!window.piAccessToken) { alert('Please login with Pi first.'); return; }
+            if (isA2UProcessing) return;
+            isA2UProcessing = true;
+
+            const btn = document.getElementById('a2u-btn');
+            const originalText = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Processing A2U...';
 
             try {
                 const res = await fetch('/api/a2u-pay', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ 
-                        accessToken: window.piAccessToken, 
-                        amount: 0.01, 
-                        memo: 'A2U Testnet Reward' 
-                    })
+                    body: JSON.stringify({ accessToken: window.piAccessToken })
                 });
-                
-                let data;
-                const contentType = res.headers.get("content-type");
-                if (contentType && contentType.indexOf("application/json") !== -1) {
-                    data = await res.json();
+
+                let data = {};
+                const ct = res.headers.get('content-type') || '';
+                data = ct.includes('application/json') ? await res.json() : { error: 'Unexpected server response' };
+
+                if (res.ok && data.success) {
+                    alert('Success! ' + (data.txid ? 'TXID: ' + data.txid : 'Previous pending reward completed.'));
                 } else {
-                    data = { error: await res.text() };
-                }
-                
-                if (data.success) {
-                    alert(`Success! TXID: ${data.txid}`);
-                } else {
-                    alert(`A2U Error Details: ${data.error || JSON.stringify(data)}`);
+                    alert(data.error || 'A2U payment failed.');
                 }
             } catch (e) {
-                alert("Fetch Error: " + e.message);
+                alert('Network error while processing A2U.');
+            } finally {
+                isA2UProcessing = false;
+                btn.disabled = false;
+                btn.textContent = originalText;
             }
         }
 
