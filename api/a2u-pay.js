@@ -1,82 +1,131 @@
 import PiNetwork from 'pi-backend';
+import { Redis } from '@upstash/redis';
+
+const PI_API = 'https://api.minepi.com/v2';
+const REWARD_AMOUNT = 0.01;
+const COOLDOWN_SEC = 24 * 60 * 60;
+const MAX_DAILY_CLAIMS = Number(process.env.A2U_MAX_DAILY_CLAIMS || 50);
 
 export default async function handler(req, res) {
-    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
 
-    // استقبال accessToken من الواجهة الأمامية
-    const { accessToken, amount, memo } = req.body;
-    if (!accessToken || !amount) return res.status(400).json({ error: 'Missing accessToken or amount' });
+  const { accessToken } = req.body || {};
+  if (!accessToken || typeof accessToken !== 'string') {
+    return res.status(400).json({ error: 'Missing accessToken' });
+  }
 
-    const apiKey = process.env.PI_NETWORK_API_KEY;
-    const walletSeed = process.env.PI_WALLET_SEED;
+  const apiKey = process.env.PI_NETWORK_API_KEY;
+  const walletSeed = process.env.PI_WALLET_SEED;
+  const redisUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+  const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
 
-    if (!walletSeed || !walletSeed.startsWith('S')) {
-        return res.status(500).json({ error: 'Invalid PI_WALLET_SEED. It must start with S.' });
+  if (!apiKey || !walletSeed || !walletSeed.startsWith('S') || !redisUrl || !redisToken) {
+    console.error('Config error: need PI_NETWORK_API_KEY, PI_WALLET_SEED (starts with S), and Redis REST url/token');
+    return res.status(500).json({ error: 'Server configuration error' });
+  }
+
+  const redis = new Redis({ url: redisUrl, token: redisToken });
+
+  let lockKey = null;
+  let dayKey = null;
+  let lockHeld = false;
+  let dayCounted = false;
+
+  try {
+    const userRes = await fetch(`${PI_API}/me`, {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    if (!userRes.ok) {
+      return res.status(401).json({ error: 'Invalid or expired Pi session' });
+    }
+    const verifiedUid = (await userRes.json()).uid;
+    if (!verifiedUid) return res.status(401).json({ error: 'Unable to verify user identity' });
+
+    lockKey = `a2u:claim:${verifiedUid}`;
+    const acquired = await redis.set(lockKey, 'pending', { nx: true, ex: COOLDOWN_SEC });
+    if (acquired !== 'OK') {
+      return res.status(429).json({ error: 'Reward already claimed (or in progress) for this account within 24 hours' });
+    }
+    lockHeld = true;
+
+    dayKey = `a2u:day:${new Date().toISOString().slice(0, 10)}`;
+    const count = await redis.incr(dayKey);
+    dayCounted = true;
+    if (count === 1) await redis.expire(dayKey, 2 * 24 * 60 * 60);
+    if (count > MAX_DAILY_CLAIMS) {
+      await release(redis, lockKey, dayKey, true, true);
+      return res.status(429).json({ error: 'Daily reward limit reached, try tomorrow' });
     }
 
+    const pi = new PiNetwork(apiKey, walletSeed);
+
+    const incRes = await fetch(`${PI_API}/payments/incomplete_server_payments`, {
+      headers: { Authorization: `Key ${apiKey}` }
+    });
+    if (incRes.ok) {
+      const all = (await incRes.json()).incomplete_server_payments || [];
+      const mine = all.filter(p => p.user_uid === verifiedUid || p.metadata?.uid === verifiedUid);
+
+      let recovered = false;
+      let stuckFailed = false;
+
+      for (const p of mine) {
+        try {
+          const txid = p.transaction?.txid;
+          if (txid) {
+            await pi.completePayment(p.identifier, txid);
+            recovered = true;
+          } else {
+            const c = await fetch(`${PI_API}/payments/${p.identifier}/cancel`, {
+              method: 'POST',
+              headers: { Authorization: `Key ${apiKey}` }
+            });
+            if (!c.ok) stuckFailed = true;
+          }
+        } catch (e) {
+          stuckFailed = true;
+        }
+      }
+
+      if (recovered && !stuckFailed) {
+        await redis.set(lockKey, 'done', { ex: COOLDOWN_SEC });
+        return res.status(200).json({ success: true, recovered: true, amount: REWARD_AMOUNT });
+      }
+
+      if (stuckFailed) {
+        await release(redis, lockKey, dayKey, true, true);
+        return res.status(409).json({ error: 'A previous payment is still pending, please retry in a minute' });
+      }
+
+      if (mine.length > 0) await new Promise(r => setTimeout(r, 1000));
+    }
+
+    const paymentId = await pi.createPayment({
+      amount: REWARD_AMOUNT,
+      memo: 'A2U Testnet Reward',
+      metadata: { uid: verifiedUid, type: 'a2u_reward' },
+      uid: verifiedUid
+    });
+    const txid = await pi.submitPayment(paymentId);
+    await pi.completePayment(paymentId, txid);
+
+    await redis.set(lockKey, 'done', { ex: COOLDOWN_SEC });
+    await redis.set(`a2u:log:${paymentId}`, JSON.stringify({ uid: verifiedUid, txid, amount: REWARD_AMOUNT, at: new Date().toISOString() }), { ex: 90 * 24 * 60 * 60 });
+
+    return res.status(200).json({ success: true, paymentId, txid, amount: REWARD_AMOUNT });
+
+  } catch (error) {
+    console.error('A2U internal error:', error?.response?.data ? JSON.stringify(error.response.data) : (error?.message || String(error)));
     try {
-        // 1. التحقق من صحة الـ accessToken والحصول على uid الحقيقي
-        const userRes = await fetch("https://api.minepi.com/v2/me", {
-            headers: { Authorization: `Bearer ${accessToken}` }
-        });
+      if (lockHeld || dayCounted) await release(redis, lockKey, dayKey, lockHeld, dayCounted);
+    } catch (e) {}
+    return res.status(500).json({ error: 'Unable to process A2U payment at this time' });
+  }
+}
 
-        if (!userRes.ok) {
-            const err = await userRes.json();
-            return res.status(401).json({ error: `Invalid token: ${err.error_message || userRes.statusText}` });
-        }
-
-        const userData = await userRes.json();
-        const verifiedUid = userData.uid;
-
-        // 2. جلب وإلغاء أي معاملات عالقة (Incomplete Payments)
-        const incompleteRes = await fetch("https://api.minepi.com/v2/payments/incomplete_server_payments", {
-            headers: { Authorization: `Key ${apiKey}` }
-        });
-
-        if (incompleteRes.ok) {
-            const incompleteData = await incompleteRes.json();
-            const stuckPayments = incompleteData.incomplete_server_payments || [];
-
-            for (const p of stuckPayments) {
-                console.log("Cancelling stuck payment:", p.identifier);
-                await fetch(`https://api.minepi.com/v2/payments/${p.identifier}/cancel`, {
-                    method: "POST",
-                    headers: { Authorization: `Key ${apiKey}` }
-                });
-            }
-        }
-
-        // 3. إنشاء معاملة A2U جديدة باستخدام uid الموثق
-        const pi = new PiNetwork(apiKey, walletSeed);
-
-        const paymentId = await pi.createPayment({
-            amount: amount,
-            memo: memo || 'A2U Reward',
-            metadata: { uid: verifiedUid },
-            uid: verifiedUid
-        });
-
-        // 4. تنفيذ المعاملة
-        const txid = await pi.submitPayment(paymentId);
-        await pi.completePayment(paymentId, txid);
-
-        return res.status(200).json({ success: true, paymentId, txid });
-
-    } catch (error) {
-        console.error('A2U Error:', error.message);
-
-        // استخراج رسالة الخطأ الحقيقية من Pi API
-        let errorMsg = error.message;
-        if (error.response?.data) {
-            if (error.response.data.error_message) {
-                errorMsg = error.response.data.error_message;
-            } else if (error.response.data.extras?.result_codes) {
-                errorMsg = "Stellar Error: " + JSON.stringify(error.response.data.extras.result_codes);
-            } else if (error.response.data.detail) {
-                errorMsg = "Stellar Detail: " + error.response.data.detail;
-            }
-        }
-
-        return res.status(500).json({ error: errorMsg });
-    }
-                }
+async function release(redis, lockKey, dayKey, lock, day) {
+  if (lock && lockKey) await redis.del(lockKey);
+  if (day && dayKey) await redis.decr(dayKey);
+}
