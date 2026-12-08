@@ -6,7 +6,7 @@
     "build": "echo 'Build step skipped successfully'"
   },
   "dependencies": {
-    "pi-backend": "^1.0.0",
-    "@upstash/redis": "^1.28.0"
+    "@upstash/redis": "^1.28.0",
+    "pi-backend": "^0.1.3"
   }
 }
