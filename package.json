@@ -5,9 +5,6 @@
   "engines": {
     "node": "22.x"
   },
-  "scripts": {
-    "build": "echo 'Build step skipped'"
-  },
   "dependencies": {
     "pi-backend": "0.1.3"
   }
