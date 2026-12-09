@@ -1,6 +1,9 @@
 {
   "name": "pispace-demo",
   "version": "1.0.0",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "build": "echo 'Build step skipped successfully'"
   },
