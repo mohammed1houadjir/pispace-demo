@@ -76,11 +76,9 @@ module.exports = async (req, res) => {
         try {
           const txid = p.transaction?.txid;
           if (txid) {
-            // إكمال الدفعة إذا كانت مرتبطة بمعاملة بلوكتشين
             await pi.completePayment(p.identifier, txid);
             console.log(`Completed stuck payment ${p.identifier} with txid ${txid}`);
           } else {
-            // إلغاء الدفعة إذا لم تكن مرتبطة بمعاملة
             console.log(`Attempting to cancel stuck payment ${p.identifier} via direct API...`);
             const cancelRes = await fetch(`${PI_API}/payments/${p.identifier}/cancel`, {
               method: 'POST',
@@ -131,4 +129,4 @@ module.exports = async (req, res) => {
 async function release(redis, lockKey, dayKey, lock, day) {
   if (lock && lockKey) await redis.del(lockKey);
   if (day && dayKey) await redis.decr(dayKey);
-}
+      }
