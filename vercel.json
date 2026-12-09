@@ -1,5 +1,11 @@
 {
   "version": 2,
+  "buildCommand": null,
   "outputDirectory": ".",
-  "buildCommand": "echo 'Skipping build'"
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/$1"
+    }
+  ]
 }
