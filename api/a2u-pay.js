@@ -1,12 +1,12 @@
-import PiNetwork from 'pi-backend';
-import { Redis } from '@upstash/redis';
+const PiNetwork = require('pi-backend');
+const { Redis } = require('@upstash/redis');
 
 const PI_API = 'https://api.minepi.com/v2';
 const REWARD_AMOUNT = 0.01;
 const COOLDOWN_SEC = 24 * 60 * 60;
 const MAX_DAILY_CLAIMS = Number(process.env.A2U_MAX_DAILY_CLAIMS || 50);
 
-export default async function handler(req, res) {
+module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -74,13 +74,13 @@ export default async function handler(req, res) {
 
       for (const p of mine) {
         try {
-          // إذا كانت هناك معاملة بلوكتشين، أكملها
           const txid = p.transaction?.txid;
           if (txid) {
+            // إكمال الدفعة إذا كانت مرتبطة بمعاملة بلوكتشين
             await pi.completePayment(p.identifier, txid);
             console.log(`Completed stuck payment ${p.identifier} with txid ${txid}`);
           } else {
-            // إذا لم تكن هناك معاملة، ألغِها باستخدام API مباشرة
+            // إلغاء الدفعة إذا لم تكن مرتبطة بمعاملة
             console.log(`Attempting to cancel stuck payment ${p.identifier} via direct API...`);
             const cancelRes = await fetch(`${PI_API}/payments/${p.identifier}/cancel`, {
               method: 'POST',
@@ -91,7 +91,6 @@ export default async function handler(req, res) {
             } else {
               const cancelErr = await cancelRes.json();
               console.error(`Failed to cancel payment ${p.identifier}:`, cancelErr);
-              // إذا فشل الإلغاء، لا يمكننا المتابعة
               await release(redis, lockKey, dayKey, true, true);
               return res.status(409).json({ error: `A stuck payment exists (${p.identifier}) and could not be cancelled. Please try again later.` });
             }
@@ -127,7 +126,7 @@ export default async function handler(req, res) {
     } catch (e) {}
     return res.status(500).json({ error: 'Unable to process A2U payment at this time' });
   }
-}
+};
 
 async function release(redis, lockKey, dayKey, lock, day) {
   if (lock && lockKey) await redis.del(lockKey);
