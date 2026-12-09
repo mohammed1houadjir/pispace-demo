@@ -5,58 +5,40 @@ const TXID_RE = /^[A-Fa-f0-9]{32,128}$/;
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-
   const { paymentId, txid } = req.body || {};
   const apiKey = process.env.PI_NETWORK_API_KEY;
 
-  if (!apiKey) {
-    console.error('Complete: missing PI_NETWORK_API_KEY');
-    return res.status(500).json({ error: 'Server configuration error' });
-  }
-  if (typeof paymentId !== 'string' || !ID_RE.test(paymentId) ||
-      typeof txid !== 'string' || !TXID_RE.test(txid)) {
+  if (!apiKey) return res.status(500).json({ error: 'Server configuration error' });
+  if (typeof paymentId !== 'string' || !ID_RE.test(paymentId) || typeof txid !== 'string' || !TXID_RE.test(txid)) {
     return res.status(400).json({ error: 'Invalid parameters' });
   }
 
   try {
-    const pRes = await fetch(`${PI_API}/payments/${paymentId}`, {
-      headers: { Authorization: `Key ${apiKey}` }
-    });
-    if (!pRes.ok) {
-      console.error('Complete: payment fetch failed', pRes.status, await pRes.text());
-      return res.status(404).json({ error: 'Payment not found' });
-    }
+    const pRes = await fetch(`${PI_API}/payments/${paymentId}`, { headers: { Authorization: `Key ${apiKey}` } });
+    if (!pRes.ok) return res.status(404).json({ error: 'Payment not found' });
     const payment = await pRes.json();
     const st = payment.status || {};
 
     const orderTier = payment.metadata && payment.metadata.tier;
     const expected = Object.prototype.hasOwnProperty.call(PRICES, orderTier) ? PRICES[orderTier] : undefined;
-    if (!expected || Number(payment.amount) !== expected) {
-      return res.status(400).json({ error: 'Invalid payment' });
-    }
+    if (!expected || Number(payment.amount) !== expected) return res.status(400).json({ error: 'Invalid payment' });
 
     if (st.cancelled || st.user_cancelled) return res.status(409).json({ error: 'Payment was cancelled' });
     if (!st.developer_approved) return res.status(409).json({ error: 'Payment was not approved' });
     if (st.developer_completed) return res.status(200).json({ message: 'Already completed' });
 
     const recordedTxid = payment.transaction && payment.transaction.txid;
-    if (recordedTxid && recordedTxid !== txid) {
-      return res.status(400).json({ error: 'Transaction mismatch' });
-    }
+    if (recordedTxid && recordedTxid !== txid) return res.status(400).json({ error: 'Transaction mismatch' });
 
     const completeRes = await fetch(`${PI_API}/payments/${paymentId}/complete`, {
       method: 'POST',
       headers: { Authorization: `Key ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ txid })
     });
-    if (!completeRes.ok) {
-      console.error('Complete: Pi rejected completion', completeRes.status, await completeRes.text());
-      return res.status(502).json({ error: 'Failed to complete payment' });
-    }
+    if (!completeRes.ok) return res.status(502).json({ error: 'Failed to complete payment' });
 
     return res.status(200).json({ message: 'Completed successfully' });
   } catch (error) {
-    console.error('Complete error:', error && error.message);
     return res.status(500).json({ error: 'Internal server error' });
   }
 };
