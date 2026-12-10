@@ -3,6 +3,7 @@ const PiNetwork = typeof PiBackendRaw === 'function' ? PiBackendRaw : PiBackendR
 
 const PI_API = 'https://api.minepi.com/v2';
 const REWARD_AMOUNT = 0.01;
+const STUCK_PAYMENT_ID = 'QRLQJcPPN75pLSA1aznCzWExpRVl';
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -36,7 +37,21 @@ module.exports = async (req, res) => {
     }
     const { uid: verifiedUid } = await userRes.json();
 
-    // 2. فحص الدفعات العالقة الخاصة بالمستخدم وإلغاء غير المرسلة منها
+    // 2. فحص حالة الدفعة العالقة المحددة ومحاولة إلغائها مباشرة مع طباعة رد Pi
+    const detailRes = await fetch(`${PI_API}/payments/${STUCK_PAYMENT_ID}`, {
+      headers: { Authorization: `Key ${apiKey}` }
+    });
+    const detailText = await detailRes.text();
+    console.log('Stuck payment GET response:', STUCK_PAYMENT_ID, detailRes.status, detailText);
+
+    const cancelDirectRes = await fetch(`${PI_API}/payments/${STUCK_PAYMENT_ID}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Key ${apiKey}` }
+    });
+    const cancelDirectBody = await cancelDirectRes.text();
+    console.log('Direct cancel result:', STUCK_PAYMENT_ID, cancelDirectRes.status, cancelDirectBody);
+
+    // 3. فحص أي دفعات عالقة أخرى للمستخدم الحالي
     const incRes = await fetch(`${PI_API}/payments/incomplete_server_payments`, {
       headers: { Authorization: `Key ${apiKey}` }
     });
@@ -60,18 +75,13 @@ module.exports = async (req, res) => {
           const piTemp = new PiNetwork(apiKey, walletSeed);
           await piTemp.completePayment(p.identifier, txid);
         } else {
-          console.log('Cancelling payment without txid:', p.identifier);
+          console.log('Cancelling user payment without txid:', p.identifier);
           const cancelRes = await fetch(`${PI_API}/payments/${p.identifier}/cancel`, {
             method: 'POST',
             headers: { Authorization: `Key ${apiKey}` }
           });
           const cancelText = await cancelRes.text();
-          console.log('Cancel response:', p.identifier, cancelRes.status, cancelText);
-          if (!cancelRes.ok) {
-            return res.status(400).json({
-              error: `Failed to cancel stuck payment ${p.identifier} (${cancelRes.status}): ${cancelText}`
-            });
-          }
+          console.log('User cancel response:', p.identifier, cancelRes.status, cancelText);
         }
       }
 
@@ -80,7 +90,7 @@ module.exports = async (req, res) => {
       }
     }
 
-    // 3. إنشاء وإرسال وإكمال دفعة A2U جديدة
+    // 4. إنشاء وإرسال وإكمال دفعة A2U جديدة
     console.log('Creating new A2U payment for uid:', verifiedUid);
     const pi = new PiNetwork(apiKey, walletSeed);
     const paymentId = await pi.createPayment({
