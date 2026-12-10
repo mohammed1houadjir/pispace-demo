@@ -1,11 +1,10 @@
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 
-// استيراد pi-backend بالطريقة الأصلية (CommonJS) لضمان وجود الـ constructor
+// استيراد pi-backend بطريقتها الأصلية لضمان عمل الـ constructor ودوالها
 let PiNetwork;
 try {
     PiNetwork = require('pi-backend');
-    // إذا كانت الحزمة تُصدر كائناً يحتوي على default، نأخذ default
     if (typeof PiNetwork !== 'function' && PiNetwork.default) {
         PiNetwork = PiNetwork.default;
     }
@@ -30,7 +29,7 @@ export default async function handler(req, res) {
     }
 
     if (typeof PiNetwork !== 'function') {
-        console.error('CRITICAL: PiNetwork is not a constructor. Check pi-backend import.');
+        console.error('CRITICAL: PiNetwork is not a constructor.');
         return res.status(500).json({ error: 'PiNetwork SDK initialization failed' });
     }
 
@@ -42,7 +41,7 @@ export default async function handler(req, res) {
 
         const pi = new PiNetwork(apiKey, walletSeed);
 
-        // 2. معالجة الدفعات العالقة (إذا وُجدت)
+        // 2. جلب وإلغاء أي دفعة عالقة (هذا هو مفتاح الحل)
         const incRes = await fetch(`${PI_API}/payments/incomplete_server_payments`, { headers: { Authorization: `Key ${apiKey}` } });
         if (incRes.ok) {
             const all = (await incRes.json()).incomplete_server_payments || [];
@@ -52,18 +51,18 @@ export default async function handler(req, res) {
 
                 const txid = p.transaction?.txid;
                 if (txid) {
-                    // إذا كانت هناك معاملة بلوكتشين، أكملها
+                    // إذا كانت هناك معاملة بلوكتشين، يجب إكمالها (وليست إلغاؤها)
                     console.log(`Completing stuck payment: ${p.identifier}`);
                     await pi.completePayment(p.identifier, txid);
                 } else {
-                    // إذا لم تكن هناك معاملة، ألغِها (كما تنصح الوثائق)[reference:2]
+                    // إذا لم تكن هناك معاملة، يجب إلغاؤها (هذه هي حالتك)
                     console.log(`Cancelling stuck payment: ${p.identifier}`);
                     await pi.cancelPayment(p.identifier);
                 }
             }
         }
 
-        // 3. إنشاء الدفعة الجديدة
+        // 3. إنشاء الدفعة الجديدة (فقط بعد التأكد من عدم وجود دفعات عالقة)
         console.log(`Creating new A2U payment for uid: ${verifiedUid}`);
         const paymentId = await pi.createPayment({ 
             amount: REWARD_AMOUNT, 
@@ -78,12 +77,7 @@ export default async function handler(req, res) {
         return res.status(200).json({ success: true, txid });
 
     } catch (error) {
-        // استخراج تفاصيل الخطأ الحقيقية من Pi API
-        let errorDetails = error.message;
-        if (error.response && error.response.data) {
-            errorDetails = JSON.stringify(error.response.data);
-        }
-        console.error('A2U Error Details:', errorDetails);
-        return res.status(500).json({ error: errorDetails });
+        console.error('A2U Error Details:', error.message || JSON.stringify(error));
+        return res.status(500).json({ error: error.message || 'Processing error' });
     }
 }
