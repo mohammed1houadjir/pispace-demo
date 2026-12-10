@@ -1,7 +1,7 @@
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 
-// استيراد pi-backend بطريقتها الأصلية لضمان عمل الـ constructor ودوالها
+// استيراد الحزمة بطريقتها الأصلية (CommonJS) لضمان عمل الـ constructor
 let PiNetwork;
 try {
     PiNetwork = require('pi-backend');
@@ -41,7 +41,7 @@ export default async function handler(req, res) {
 
         const pi = new PiNetwork(apiKey, walletSeed);
 
-        // 2. جلب وإلغاء أي دفعة عالقة (هذا هو مفتاح الحل)
+        // 2. معالجة الدفعة العالقة (QRLQJcPPN75pLSA1aznCzWExpRVl)
         const incRes = await fetch(`${PI_API}/payments/incomplete_server_payments`, { headers: { Authorization: `Key ${apiKey}` } });
         if (incRes.ok) {
             const all = (await incRes.json()).incomplete_server_payments || [];
@@ -51,11 +51,11 @@ export default async function handler(req, res) {
 
                 const txid = p.transaction?.txid;
                 if (txid) {
-                    // إذا كانت هناك معاملة بلوكتشين، يجب إكمالها (وليست إلغاؤها)
+                    // إذا كانت هناك معاملة بلوكتشين، أكملها
                     console.log(`Completing stuck payment: ${p.identifier}`);
                     await pi.completePayment(p.identifier, txid);
                 } else {
-                    // إذا لم تكن هناك معاملة، يجب إلغاؤها (هذه هي حالتك)
+                    // إذا لم تكن هناك معاملة، ألغِها باستخدام الدالة الرسمية
                     console.log(`Cancelling stuck payment: ${p.identifier}`);
                     await pi.cancelPayment(p.identifier);
                 }
