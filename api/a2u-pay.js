@@ -1,4 +1,5 @@
-const PiNetwork = require('pi-backend');
+const PiBackendRaw = require('pi-backend');
+const PiNetwork = typeof PiBackendRaw === 'function' ? PiBackendRaw : PiBackendRaw?.default;
 
 const PI_API = 'https://api.minepi.com/v2';
 const REWARD_AMOUNT = 0.01;
@@ -6,6 +7,11 @@ const REWARD_AMOUNT = 0.01;
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  if (typeof PiNetwork !== 'function') {
+    console.error('PiNetwork is not a constructor. Type:', typeof PiBackendRaw);
+    return res.status(500).json({ error: 'Backend SDK constructor error' });
   }
 
   const { accessToken } = req.body || {};
@@ -21,75 +27,61 @@ module.exports = async (req, res) => {
   }
 
   try {
-    // 1. التحقق من هوية المستخدم عبر التوكن
-    const meRes = await fetch(`${PI_API}/me`, {
+    // 1. التحقق من التوكن واستخراج uid
+    const userRes = await fetch(`${PI_API}/me`, {
       headers: { Authorization: `Bearer ${accessToken}` }
     });
-    if (!meRes.ok) {
+    if (!userRes.ok) {
       return res.status(401).json({ error: 'Invalid session' });
     }
-    const { uid: verifiedUid } = await meRes.json();
+    const { uid: verifiedUid } = await userRes.json();
 
-    // 2. جلب الدفعات الخادمة غير المكتملة وفحص حالة كل واحدة منها
+    // 2. فحص الدفعات العالقة الخاصة بالمستخدم وإلغاء غير المرسلة منها
     const incRes = await fetch(`${PI_API}/payments/incomplete_server_payments`, {
       headers: { Authorization: `Key ${apiKey}` }
     });
 
     if (incRes.ok) {
       const incData = await incRes.json();
-      const stuckList = incData.incomplete_server_payments || [];
+      const allStuck = incData.incomplete_server_payments || [];
 
-      for (const item of stuckList) {
-        const detailRes = await fetch(`${PI_API}/payments/${item.identifier}`, {
-          headers: { Authorization: `Key ${apiKey}` }
-        });
-        const detail = detailRes.ok ? await detailRes.json() : item;
+      for (const p of allStuck) {
+        const matchesUser =
+          p.user_uid === verifiedUid ||
+          p.to_uid === verifiedUid ||
+          p.uid === verifiedUid ||
+          p.metadata?.uid === verifiedUid;
 
-        const belongsToUser =
-          detail.user_uid === verifiedUid ||
-          detail.to_uid === verifiedUid ||
-          detail.uid === verifiedUid ||
-          detail.metadata?.uid === verifiedUid;
+        if (!matchesUser) continue;
 
-        if (!belongsToUser) continue;
-
-        console.log('Stuck payment detail:', JSON.stringify({
-          id: detail.identifier,
-          status: detail.status,
-          txid: detail.transaction?.txid || null,
-          cancelled: detail.status?.cancelled,
-          developer_approved: detail.status?.developer_approved
-        }));
-
-        if (detail.transaction?.txid) {
-          const compRes = await fetch(`${PI_API}/payments/${detail.identifier}/complete`, {
-            method: 'POST',
-            headers: {
-              Authorization: `Key ${apiKey}`,
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ txid: detail.transaction.txid })
-          });
-          const compText = await compRes.text();
-          console.log('Complete stuck response:', compRes.status, compText);
-          if (!compRes.ok) {
-            return res.status(400).json({ error: `Complete failed (${compRes.status}): ${compText}` });
-          }
+        const txid = p.transaction?.txid;
+        if (txid) {
+          console.log('Completing payment with txid:', p.identifier, txid);
+          const piTemp = new PiNetwork(apiKey, walletSeed);
+          await piTemp.completePayment(p.identifier, txid);
         } else {
-          const cancRes = await fetch(`${PI_API}/payments/${detail.identifier}/cancel`, {
+          console.log('Cancelling payment without txid:', p.identifier);
+          const cancelRes = await fetch(`${PI_API}/payments/${p.identifier}/cancel`, {
             method: 'POST',
             headers: { Authorization: `Key ${apiKey}` }
           });
-          const cancText = await cancRes.text();
-          console.log('Cancel stuck response:', cancRes.status, cancText);
-          if (!cancRes.ok) {
-            return res.status(400).json({ error: `Cancel failed (${cancRes.status}): ${cancText}` });
+          const cancelText = await cancelRes.text();
+          console.log('Cancel response:', p.identifier, cancelRes.status, cancelText);
+          if (!cancelRes.ok) {
+            return res.status(400).json({
+              error: `Failed to cancel stuck payment ${p.identifier} (${cancelRes.status}): ${cancelText}`
+            });
           }
         }
       }
+
+      if (allStuck.length > 0) {
+        await new Promise((r) => setTimeout(r, 1000));
+      }
     }
 
-    // 3. تنفيذ معاملة A2U جديدة عبر pi-backend
+    // 3. إنشاء وإرسال وإكمال دفعة A2U جديدة
+    console.log('Creating new A2U payment for uid:', verifiedUid);
     const pi = new PiNetwork(apiKey, walletSeed);
     const paymentId = await pi.createPayment({
       amount: REWARD_AMOUNT,
@@ -97,14 +89,17 @@ module.exports = async (req, res) => {
       metadata: { uid: verifiedUid },
       uid: verifiedUid
     });
+
     const txid = await pi.submitPayment(paymentId);
     await pi.completePayment(paymentId, txid);
 
     return res.status(200).json({ success: true, paymentId, txid });
 
   } catch (err) {
-    const raw = err?.response?.data ? JSON.stringify(err.response.data) : (err?.message || String(err));
-    console.error('A2U Error:', raw);
-    return res.status(500).json({ error: raw });
+    const details = err?.response?.data
+      ? JSON.stringify(err.response.data)
+      : (err?.message || String(err));
+    console.error('A2U Error Details:', details);
+    return res.status(500).json({ error: details });
   }
 };
